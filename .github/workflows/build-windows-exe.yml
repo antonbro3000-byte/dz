@@ -1,0 +1,66 @@
+name: Build Windows EXE Installer
+
+on:
+  push:
+    branches:
+      - main
+      - "arena/**"
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install dependencies (desktop + build + dev)
+        run: uv sync --extra desktop --extra build
+
+      - name: Run test suite
+        run: uv run pytest -v
+
+      - name: Build Windows executable with PyInstaller
+        run: uv run pyinstaller --clean --noconfirm pc_agent.spec
+
+      - name: Ensure Inno Setup 6 is installed
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+          }
+          & $iscc installer\pc_agent.iss
+
+      - name: Verify built installer
+        shell: pwsh
+        run: |
+          Get-Item dist\LMStudioAgent\LMStudioAgent.exe | Select-Object FullName, Length
+          Get-Item dist-installer\LMStudioAgent-Setup.exe | Select-Object FullName, Length
+
+      - name: Upload Windows Installer (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: LMStudioAgent-Setup-win64
+          path: dist-installer/LMStudioAgent-Setup.exe
+          if-no-files-found: error
+
+      - name: Upload Portable Bundle (.exe + runtime)
+        uses: actions/upload-artifact@v4
+        with:
+          name: LMStudioAgent-Portable-win64
+          path: dist/LMStudioAgent
+          if-no-files-found: error

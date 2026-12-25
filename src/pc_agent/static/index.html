@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LM Studio PC Agent</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">AI</div>
+        <div>
+          <div class="brand-title">LM Studio Agent</div>
+          <div class="brand-sub" id="appVersion">v0.1.0</div>
+        </div>
+      </div>
+
+      <div class="status-card">
+        <div class="status-row">
+          <span class="dot" id="lmDot"></span>
+          <span class="status-label" id="lmStatusText">Проверка LM Studio…</span>
+        </div>
+        <div class="status-meta" id="lmUrlMeta">http://127.0.0.1:1234/v1</div>
+        <div class="field-compact">
+          <label for="modelSelect">Модель</label>
+          <select id="modelSelect">
+            <option value="">Автовыбор загруженной модели</option>
+          </select>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="refreshStatusBtn" type="button">
+          Обновить подключение
+        </button>
+      </div>
+
+      <div class="safety-box">
+        <div class="section-label">Режим безопасности</div>
+        <div class="segmented" id="safetyModes">
+          <button data-mode="dry-run" type="button" title="Только планирование без выполнения">Dry</button>
+          <button data-mode="confirm" type="button" title="Подтверждение для MEDIUM и HIGH">Confirm</button>
+          <button data-mode="auto-safe" type="button" title="Подтверждение только для HIGH">Auto</button>
+        </div>
+        <div class="safety-hint" id="safetyHint">
+          Запрашивает разрешение для действий MEDIUM и HIGH.
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-item active" data-view="chat" type="button">
+          <span>Чат агента</span>
+          <span class="badge hidden" id="approvalBadge">0</span>
+        </button>
+        <button class="nav-item" data-view="tools" type="button">Инструменты</button>
+        <button class="nav-item" data-view="audit" type="button">Журнал аудита</button>
+        <button class="nav-item" data-view="settings" type="button">Настройки</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="workspace-label">Рабочая папка</div>
+        <div class="workspace-path" id="workspacePath">—</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="viewTitle">Чат агента</h1>
+          <span class="state-pill" id="agentStatePill">Готов</span>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-ghost btn-sm" id="resetBtn" type="button">Новый чат</button>
+          <button class="btn btn-danger btn-sm" id="stopBtn" type="button" disabled>Стоп</button>
+        </div>
+      </header>
+
+      <!-- CHAT VIEW -->
+      <section class="view active" id="view-chat">
+        <div class="chat-feed" id="chatFeed">
+          <div class="empty-state" id="emptyState">
+            <div class="empty-glow"></div>
+            <h2>Управляй ПК через локальную нейросеть</h2>
+            <p>
+              Подключите локальный сервер LM Studio (<code>127.0.0.1:1234</code>), выберите модель
+              с поддержкой tool calling и дайте задачу. Все рискованные действия проходят через
+              подтверждение.
+            </p>
+            <div class="prompt-grid">
+              <button class="prompt-chip" data-prompt="Покажи параметры моего ПК: ОС, CPU, RAM и свободное место на диске.">
+                Параметры ПК (CPU / RAM / диск)
+              </button>
+              <button class="prompt-chip" data-prompt="Покажи список запущенных процессов, которые используют больше всего памяти.">
+                Топ процессов по памяти
+              </button>
+              <button class="prompt-chip" data-prompt="Создай в рабочей папке файл todo.md с коротким планом задач на сегодня.">
+                Создать файл todo.md
+              </button>
+              <button class="prompt-chip" data-prompt="Покажи содержимое рабочей папки и найди все текстовые файлы.">
+                Обзор рабочей папки
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <form class="composer" id="chatForm">
+          <textarea
+            id="chatInput"
+            rows="2"
+            placeholder="Например: «Найди все PDF в загрузках» или «Открой калькулятор и создай заметку»…"
+          ></textarea>
+          <button class="btn btn-primary" id="sendBtn" type="submit">Отправить</button>
+        </form>
+      </section>
+
+      <!-- TOOLS VIEW -->
+      <section class="view" id="view-tools">
+        <div class="panel-scroll">
+          <div class="caps-row" id="capsRow"></div>
+          <div class="tools-grid" id="toolsGrid"></div>
+        </div>
+      </section>
+
+      <!-- AUDIT VIEW -->
+      <section class="view" id="view-audit">
+        <div class="panel-scroll">
+          <div class="toolbar">
+            <span class="muted">Последние события безопасности и вызовов инструментов (audit.jsonl)</span>
+            <button class="btn btn-ghost btn-sm" id="refreshAuditBtn" type="button">Обновить</button>
+          </div>
+          <div class="table-wrap">
+            <table class="audit-table">
+              <thead>
+                <tr>
+                  <th>Время</th>
+                  <th>Событие</th>
+                  <th>Инструмент</th>
+                  <th>Риск</th>
+                  <th>Результат</th>
+                </tr>
+              </thead>
+              <tbody id="auditBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- SETTINGS VIEW -->
+      <section class="view" id="view-settings">
+        <div class="panel-scroll">
+          <form class="settings-form" id="settingsForm">
+            <div class="form-grid">
+              <div class="field">
+                <label for="cfgBaseUrl">URL сервера LM Studio</label>
+                <input id="cfgBaseUrl" type="text" placeholder="http://127.0.0.1:1234/v1" />
+              </div>
+              <div class="field">
+                <label for="cfgApiKey">API ключ (локально любой)</label>
+                <input id="cfgApiKey" type="text" placeholder="lm-studio" />
+              </div>
+              <div class="field">
+                <label for="cfgModel">Модель по умолчанию</label>
+                <input id="cfgModel" type="text" placeholder="Оставьте пустым для автовыбора" />
+              </div>
+              <div class="field">
+                <label for="cfgWorkspace">Рабочая папка агента</label>
+                <input id="cfgWorkspace" type="text" />
+              </div>
+              <div class="field">
+                <label for="cfgMaxSteps">Максимум шагов агента</label>
+                <input id="cfgMaxSteps" type="number" min="1" max="50" />
+              </div>
+              <div class="field">
+                <label for="cfgTemp">Temperature</label>
+                <input id="cfgTemp" type="number" min="0" max="2" step="0.05" />
+              </div>
+            </div>
+
+            <label class="checkbox-row">
+              <input id="cfgRestrict" type="checkbox" />
+              <span>Строго запрещать запись и удаление файлов вне рабочей папки</span>
+            </label>
+
+            <div class="field">
+              <label for="cfgPrompt">Системный промпт</label>
+              <textarea id="cfgPrompt" rows="5"></textarea>
+            </div>
+
+            <div class="form-actions">
+              <button class="btn btn-primary" type="submit">Сохранить настройки</button>
+              <span class="save-note" id="saveNote"></span>
+            </div>
+          </form>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
