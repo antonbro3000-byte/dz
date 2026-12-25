@@ -112,15 +112,18 @@ def _run_command(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     else:
         shell_cmd = ["sh", "-c", command]
 
+    run_kwargs: dict[str, Any] = {
+        "cwd": str(cwd),
+        "capture_output": True,
+        "text": True,
+        "timeout": timeout_sec,
+        "errors": "replace",
+    }
+    if sys.platform == "win32":
+        run_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
     try:
-        completed = subprocess.run(
-            shell_cmd,
-            cwd=str(cwd),
-            capture_output=True,
-            text=True,
-            timeout=timeout_sec,
-            errors="replace",
-        )
+        completed = subprocess.run(shell_cmd, **run_kwargs)
     except subprocess.TimeoutExpired:
         return ToolResult(ok=False, output=f"Команда превысила таймаут ({timeout_sec} сек).")
     except OSError as exc:

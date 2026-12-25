@@ -1,6 +1,6 @@
 ; Inno Setup 6 script — builds LMStudioAgent-Setup.exe (Windows installer)
 #define MyAppName "LM Studio PC Agent"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.1.1"
 #define MyAppPublisher "LM Studio Agent Open Source"
 #define MyAppExeName "LMStudioAgent.exe"
 

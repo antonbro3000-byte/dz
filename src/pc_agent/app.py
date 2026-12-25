@@ -3,14 +3,64 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import os
 import socket
+import sys
 import threading
 import time
 import webbrowser
+from typing import TextIO
 
 import uvicorn
 
+from pc_agent.config import default_config_dir
 from pc_agent.server import create_app
+
+
+def ensure_std_streams() -> TextIO | None:
+    """Guarantee sys.stdout and sys.stderr are valid streams in windowed builds.
+
+    PyInstaller binaries compiled with ``console=False`` start with ``sys.stdout``
+    and ``sys.stderr`` set to ``None``, which breaks libraries that call ``.isatty()``.
+    """
+    if sys.stdout is not None and sys.stderr is not None:
+        return None
+
+    log_stream: TextIO
+    try:
+        log_dir = default_config_dir()
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_stream = (log_dir / "app.log").open("a", encoding="utf-8", buffering=1)
+    except OSError:
+        log_stream = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+
+    if sys.stdout is None:
+        sys.stdout = log_stream
+    if sys.stderr is None:
+        sys.stderr = log_stream
+    return log_stream
+
+
+def build_uvicorn_config(
+    fastapi_app: object,
+    *,
+    host: str,
+    port: int,
+    headless: bool = False,
+) -> uvicorn.Config:
+    """Create a uvicorn.Config safe for both console and windowed (no-TTY) execution."""
+    has_tty_streams = (
+        sys.stdout is not None and sys.stderr is not None and not getattr(sys, "frozen", False)
+    )
+    return uvicorn.Config(
+        fastapi_app,  # type: ignore[arg-type]
+        host=host,
+        port=port,
+        log_level="info" if headless else "warning",
+        log_config=uvicorn.config.LOGGING_CONFIG if (headless and has_tty_streams) else None,
+        access_log=headless and has_tty_streams,
+    )
 
 
 def _find_free_port(host: str, preferred: int) -> int:
@@ -38,6 +88,7 @@ def _wait_for_server(host: str, port: int, timeout: float = 10.0) -> bool:
 
 
 def main() -> None:
+    log_stream = ensure_std_streams()
     parser = argparse.ArgumentParser(description="LM Studio PC Agent — локальный AI-агент для ПК.")
     parser.add_argument(
         "--host", default="127.0.0.1", help="Хост сервера (по умолчанию 127.0.0.1)."
@@ -55,46 +106,53 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    port = _find_free_port(args.host, args.port)
-    url = f"http://{'127.0.0.1' if args.host == '0.0.0.0' else args.host}:{port}"
-    fastapi_app = create_app()
+    try:
+        port = _find_free_port(args.host, args.port)
+        url = f"http://{'127.0.0.1' if args.host == '0.0.0.0' else args.host}:{port}"
+        fastapi_app = create_app()
+        config = build_uvicorn_config(
+            fastapi_app, host=args.host, port=port, headless=args.headless
+        )
+        server = uvicorn.Server(config)
 
-    if args.headless:
-        uvicorn.run(fastapi_app, host=args.host, port=port, log_level="info")
-        return
+        if args.headless:
+            server.run()
+            return
 
-    config = uvicorn.Config(fastapi_app, host=args.host, port=port, log_level="warning")
-    server = uvicorn.Server(config)
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
 
-    _wait_for_server(args.host, port)
+        _wait_for_server(args.host, port)
 
-    if not args.browser:
+        if not args.browser:
+            try:
+                import webview
+
+                webview.create_window(
+                    "LM Studio PC Agent",
+                    url=url,
+                    width=1260,
+                    height=820,
+                    min_size=(900, 620),
+                )
+                webview.start()
+                server.should_exit = True
+                thread.join(timeout=3)
+                return
+            except Exception as exc:
+                print(f"[lmstudio-agent] WebView fallback to browser: {exc}", file=sys.stderr)
+
+        webbrowser.open(url)
         try:
-            import webview
-
-            webview.create_window(
-                "LM Studio PC Agent",
-                url=url,
-                width=1260,
-                height=820,
-                min_size=(900, 620),
-            )
-            webview.start()
+            while thread.is_alive():
+                thread.join(timeout=0.5)
+        except KeyboardInterrupt:
             server.should_exit = True
             thread.join(timeout=3)
-            return
-        except Exception:
-            pass
-
-    webbrowser.open(url)
-    try:
-        while thread.is_alive():
-            thread.join(timeout=0.5)
-    except KeyboardInterrupt:
-        server.should_exit = True
-        thread.join(timeout=3)
+    finally:
+        if log_stream is not None:
+            with contextlib.suppress(OSError):
+                log_stream.flush()
 
 
 if __name__ == "__main__":
