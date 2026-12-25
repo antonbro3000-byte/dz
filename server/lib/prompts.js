@@ -80,18 +80,21 @@ export function buildExplainPrompt({ topicTitle, description, keyPoints }) {
 Только JSON, на русском.`
 }
 
-export function buildQuizPrompt({ topicTitle, description, count = 5 }) {
+export function buildQuizPrompt({ topicTitle, description, keyPoints, count = 5 }) {
+  const kp = (keyPoints || []).length ? `\nКлючевые пункты: ${keyPoints.join('; ')}` : ''
   return `Составь мини-тест из ${count} вопросов по теме «${topicTitle}».
-Описание темы: ${description || ''}
+Описание темы: ${description || ''}${kp}
 
 Верни JSON:
 {
   "topicTitle": "${topicTitle}",
   "questions": [
-    { "q": "вопрос", "options": ["А", "Б", "В", "Г"], "answerIndex": 0, "explanation": "объяснение" }
+    { "q": "вопрос", "options": ["А", "Б", "В", "Г"], "answerIndex": 0, "explanation": "объяснение", "type": "суть" }
   ]
 }
-Только JSON, на русском. Вопросы должны проверять именно эту тему, без воды.`
+Только JSON, на русском. Вопросы должны проверять именно эту тему, без воды.
+Используй РАЗНЫЕ типы вопросов: суть темы, главное в теме, «какой пункт НЕ относится к теме», продолжи мысль, определение термина.
+Варианты ответов — правдоподобные, без шуточных. Правильный ответ расположи случайно.`
 }
 
 export function buildOcrPrompt() {

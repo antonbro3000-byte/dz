@@ -1,5 +1,5 @@
 // Демо-генератор: работает без LM Studio (резервный режим).
-// Делит материал на темы, распределяет по дням, собирает простые тесты.
+// Делит материал на темы, распределяет по дням, собирает тесты и карточки.
 
 function splitIntoTickets(material) {
   const text = String(material || '').trim()
@@ -34,13 +34,124 @@ function keyPointsFrom(text) {
   return points
 }
 
+function shuffleArr(arr) {
+  const a = [...arr]
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[a[i], a[j]] = [a[j], a[i]]
+  }
+  return a
+}
+
+function uniqList(arr) {
+  const seen = new Set()
+  const out = []
+  for (const s of arr || []) {
+    const v = String(s ?? '').trim()
+    if (!v || seen.has(v)) continue
+    seen.add(v)
+    out.push(v)
+  }
+  return out
+}
+
+const GENERIC_DISTRACTORS = [
+  'Ничего из перечисленного',
+  'Все перечисленное',
+  'Это не относится к теме',
+  'Только в другой теме',
+  'Случайный вариант',
+  'Невозможно определить',
+]
+
+// Собирает вопрос с 4 вариантами и перемешанными ответами.
+function makeQuestion(q, correct, wrongs, explanation, type) {
+  if (!correct) return null
+  const wrong = uniqList(wrongs).filter((w) => w !== correct)
+  const fill = uniqList([...wrongs, ...GENERIC_DISTRACTORS])
+  let i = 0
+  while (wrong.length < 3 && i < fill.length) {
+    if (!wrong.includes(fill[i]) && fill[i] !== correct) wrong.push(fill[i])
+    i++
+  }
+  const options = shuffleArr([correct, ...wrong.slice(0, 3)])
+  return { q, options, answerIndex: options.indexOf(correct), explanation, type }
+}
+
+// Офлайн-генератор тестовых вопросов по теме.
+// pool — ключевые пункты других тем (для правдоподобных «лишних» вариантов).
+export function generateQuestions({ topicTitle, description, keyPoints, pool = [], count = 4 }) {
+  const title = topicTitle || 'тема'
+  const desc = String(description || '').trim()
+  const points = uniqList((keyPoints || []).map((s) => String(s).trim().replace(/[.]+$/, '')).filter((s) => s.length > 3))
+  const poolItems = uniqList(pool).filter((p) => !points.includes(p))
+  const candidates = []
+
+  const main = points[0] || (desc ? desc.slice(0, 140) : '')
+  candidates.push(makeQuestion(
+    `Какое утверждение лучше всего раскрывает суть темы «${title}»?`,
+    main,
+    [...points.slice(1), ...poolItems],
+    'Это ключевой пункт темы — именно он отражает её суть.',
+    'суть',
+  ))
+
+  candidates.push(makeQuestion(
+    `Что является главным в теме «${title}»?`,
+    points[1] || points[0],
+    poolItems,
+    'Главное — это ключевой пункт темы.',
+    'главное',
+  ))
+
+  if (poolItems.length) {
+    candidates.push(makeQuestion(
+      `Какой пункт НЕ относится к теме «${title}»?`,
+      poolItems[0],
+      points.slice(0, 3),
+      'Этот пункт относится к другой теме — важно уметь их различать.',
+      'лишнее',
+    ))
+  }
+
+  if (points.length >= 2) {
+    candidates.push(makeQuestion(
+      `Продолжи мысль: «${points[0]}» — это…`,
+      points[1],
+      [...points.slice(2), ...poolItems],
+      'Именно так раскрывается ключевой пункт темы.',
+      'продолжение',
+    ))
+  }
+
+  if (desc) {
+    candidates.push(makeQuestion(
+      `О чём идёт речь в описании: «${desc.slice(0, 90)}${desc.length > 90 ? '…' : ''}»?`,
+      title,
+      poolItems,
+      'Описание темы прямо указывает на её название.',
+      'определение',
+    ))
+  }
+
+  const seen = new Set()
+  const out = []
+  for (const q of shuffleArr(candidates)) {
+    if (!q || seen.has(q.q)) continue
+    seen.add(q.q)
+    out.push(q)
+    if (out.length >= count) break
+  }
+  return out
+}
+
 export function generateDemoPlan({ subject, minutesPerDay, daysAvailable, material }) {
   const tickets = splitIntoTickets(material)
   const days = Math.max(1, daysAvailable || 3)
   const topicsPerDay = Math.max(1, Math.ceil(tickets.length / days))
   const minutesPerTopic = Math.max(10, Math.round(minutesPerDay / topicsPerDay))
 
-  const allTopics = tickets.map((t, i) => ({
+  const topicList = tickets.map((t, i) => ({
     id: `t${i + 1}`,
     title: titleFromText(t, i),
     description: t.slice(0, 400),
@@ -51,7 +162,7 @@ export function generateDemoPlan({ subject, minutesPerDay, daysAvailable, materi
 
   const planDays = []
   for (let d = 0; d < days; d++) {
-    const slice = allTopics.slice(d * topicsPerDay, (d + 1) * topicsPerDay)
+    const slice = topicList.slice(d * topicsPerDay, (d + 1) * topicsPerDay)
     if (slice.length === 0 && d > 0) break
     planDays.push({
       day: d + 1,
@@ -72,26 +183,23 @@ export function generateDemoPlan({ subject, minutesPerDay, daysAvailable, materi
     last.tasks = ['Повтори все темы', 'Пройди общий тест', 'Разбери ошибки']
   }
 
-  const quizzes = allTopics.slice(0, 8).map((t) => ({
-    topicId: t.id,
-    topicTitle: t.title,
-    questions: [
-      {
-        q: `Что главное в теме «${t.title}»?`,
-        options: [t.keyPoints[0] || t.description.slice(0, 80), 'Ничего важного', 'Это не нужно знать', 'Всё сразу забыть'],
-        answerIndex: 0,
-        explanation: 'Правильный ответ — первый пункт из ключевых.',
-      },
-      {
-        q: `Какой пункт относится к теме «${t.title}»?`,
-        options: ['Случайный пункт', t.keyPoints[1] || t.keyPoints[0] || '—', 'Не относится', 'Секрет'],
-        answerIndex: 1,
-        explanation: 'Сверься с ключевыми пунктами темы.',
-      },
-    ],
-  }))
+  const allPoints = topicList.flatMap((t) => t.keyPoints)
+  const quizzes = topicList.slice(0, 10).map((t) => {
+    const pool = allPoints.filter((p) => !t.keyPoints.includes(p))
+    return {
+      topicId: t.id,
+      topicTitle: t.title,
+      questions: generateQuestions({
+        topicTitle: t.title,
+        description: t.description,
+        keyPoints: t.keyPoints,
+        pool,
+        count: 4,
+      }),
+    }
+  }).filter((q) => q.questions.length > 0)
 
-  const flashcards = allTopics.slice(0, 12).map((t) => ({
+  const flashcards = topicList.slice(0, 12).map((t) => ({
     front: t.title,
     back: t.keyPoints[0] || t.description.slice(0, 120),
     topicId: t.id,
@@ -99,7 +207,7 @@ export function generateDemoPlan({ subject, minutesPerDay, daysAvailable, materi
 
   return {
     subject: subject || 'Мой предмет',
-    summary: `Демо-режим: ${allTopics.length} тем на ${planDays.length} дн. Подключи LM Studio для умного плана.`,
+    summary: `Демо-режим: ${topicList.length} тем на ${planDays.length} дн. Подключи LM Studio для умного плана.`,
     totalDays: planDays.length,
     days: planDays,
     quizzes,

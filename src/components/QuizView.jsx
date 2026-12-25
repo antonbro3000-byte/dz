@@ -1,8 +1,15 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { api } from '../lib/api.js'
 import { allTopics } from '../lib/storage.js'
 
 const LETTERS = ['А', 'Б', 'В', 'Г', 'Д', 'Е']
+const TYPE_LABELS = {
+  'суть': 'Суть темы',
+  'главное': 'Главное',
+  'лишнее': 'Найди лишнее',
+  'продолжение': 'Продолжи мысль',
+  'определение': 'Определение',
+}
 
 export default function QuizView({ activePlan, saveQuizResult, quizDay, setQuizDay }) {
   const [quiz, setQuiz] = useState(null)
@@ -11,24 +18,50 @@ export default function QuizView({ activePlan, saveQuizResult, quizDay, setQuizD
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [topicId, setTopicId] = useState('')
+  const [nonce, setNonce] = useState(0)
+  const [source, setSource] = useState('')
 
   const topics = activePlan ? allTopics(activePlan.plan) : []
   const preset = activePlan?.plan?.quizzes || []
+  const pool = topics.flatMap((t) => t.keyPoints || [])
 
-  async function startQuiz(tid) {
+  async function startQuiz(tid, n = 0) {
     const t = topics.find((x) => x.id === tid)
     if (!t) return
     setBusy(true); setError('')
-    // Сначала пробуем готовый тест из плана
     const fromPlan = preset.find((q) => q.topicId === tid)
-    if (fromPlan?.questions?.length) {
-      setQuiz(fromPlan); setAnswers({}); setChecked(false); setBusy(false); return
+    if (fromPlan?.questions?.length && n === 0) {
+      setQuiz(fromPlan); setAnswers({}); setChecked(false); setSource('plan'); setBusy(false); return
     }
     try {
-      const data = await api.quiz({ topicTitle: t.title, description: t.description, count: 5 })
-      setQuiz(data.quiz); setAnswers({}); setChecked(false)
+      const data = await api.quiz({
+        topicTitle: t.title,
+        description: t.description,
+        keyPoints: t.keyPoints,
+        pool: pool.filter((p) => !(t.keyPoints || []).includes(p)),
+        count: 5,
+      })
+      setQuiz(data.quiz); setAnswers({}); setChecked(false); setSource(data.source || '')
     } catch (e) { setError(e.message) }
     setBusy(false)
+  }
+
+  // Зашли из плана по дню — сразу запускаем тест по первой теме дня
+  useEffect(() => {
+    if (!quizDay?.topics?.length) return
+    const tid = quizDay.topics[0].id
+    setTopicId(tid)
+    setNonce(0)
+    startQuiz(tid, 0)
+    setQuizDay(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quizDay])
+
+  function regenerate() {
+    if (!topicId) return
+    const n = nonce + 1
+    setNonce(n)
+    startQuiz(topicId, n)
   }
 
   function finish() {
@@ -49,14 +82,14 @@ export default function QuizView({ activePlan, saveQuizResult, quizDay, setQuizD
         <div className="row-between">
           <div>
             <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 20 }}>Мини-тесты</h2>
-            <p className="muted small">Проверь себя по теме — сразу видно ошибки и объяснения.</p>
+            <p className="muted small">Выбери тему — агент составит вопросы с разными типами: суть, главное, лишнее, продолжи мысль.</p>
           </div>
           <div className="row">
-            <select className="select" style={{ width: 260 }} value={topicId} onChange={(e) => setTopicId(e.target.value)}>
+            <select className="select" style={{ width: 260 }} value={topicId} onChange={(e) => { setTopicId(e.target.value); setQuiz(null); setChecked(false) }}>
               <option value="">Выбери тему…</option>
               {topics.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
             </select>
-            <button className="btn btn-primary btn-sm" disabled={!topicId || busy} onClick={() => startQuiz(topicId)}>
+            <button className="btn btn-primary btn-sm" disabled={!topicId || busy} onClick={() => { setNonce(0); startQuiz(topicId, 0) }}>
               {busy ? <span className="spinner" /> : 'Начать'}
             </button>
           </div>
@@ -68,43 +101,58 @@ export default function QuizView({ activePlan, saveQuizResult, quizDay, setQuizD
         <div className="card anim-in">
           <div className="row-between mb">
             <h3 style={{ fontFamily: 'var(--font-display)', fontSize: 17 }}>{quiz.topicTitle}</h3>
-            <span className="chip">{quiz.questions.length} вопросов</span>
+            <div className="row">
+              {source === 'demo' && <span className="chip">Офлайн-вопросы</span>}
+              <span className="chip">{quiz.questions.length} вопросов</span>
+            </div>
           </div>
 
           {quiz.questions.map((q, qi) => (
             <div key={qi} className="mb" style={{ paddingBottom: 18, borderBottom: '1px solid var(--border)' }}>
-              <p style={{ fontWeight: 700, marginBottom: 12 }}>{qi + 1}. {q.q}</p>
-              {(q.options || []).map((opt, oi) => {
-                let cls = ''
-                if (checked) {
-                  if (oi === q.answerIndex) cls = 'correct'
-                  else if (answers[qi] === oi) cls = 'wrong'
-                }
-                return (
-                  <button
-                    key={oi}
-                    className={`quiz-opt ${cls}`}
-                    disabled={checked}
-                    onClick={() => setAnswers({ ...answers, [qi]: oi })}
-                  >
-                    <span className="opt-letter">{LETTERS[oi] || oi + 1}</span>
-                    <span>{opt}</span>
-                  </button>
-                )
-              })}
-              {checked && answers[qi] !== q.answerIndex && (
-                <p className="small mt" style={{ color: 'var(--green)' }}>✓ {q.explanation}</p>
-              )}
-              {checked && answers[qi] === q.answerIndex && q.explanation && (
-                <p className="small muted mt">{q.explanation}</p>
+              <div className="row" style={{ alignItems: 'flex-start', gap: 10 }}>
+                <p style={{ fontWeight: 700, flex: 1, lineHeight: 1.55 }}>
+                  <span className="muted" style={{ fontFamily: 'var(--font-mono)', marginRight: 8 }}>{String(qi + 1).padStart(2, '0')}</span>
+                  {q.q}
+                </p>
+                {q.type && <span className="chip" style={{ flexShrink: 0 }}>{TYPE_LABELS[q.type] || q.type}</span>}
+              </div>
+              <div className="mt">
+                {(q.options || []).map((opt, oi) => {
+                  let cls = ''
+                  if (checked) {
+                    if (oi === q.answerIndex) cls = 'correct'
+                    else if (answers[qi] === oi) cls = 'wrong'
+                  }
+                  return (
+                    <button
+                      key={oi}
+                      className={`quiz-opt ${cls}`}
+                      disabled={checked}
+                      onClick={() => setAnswers({ ...answers, [qi]: oi })}
+                    >
+                      <span className="opt-letter">{LETTERS[oi] || oi + 1}</span>
+                      <span>{opt}</span>
+                    </button>
+                  )
+                })}
+              </div>
+              {checked && (
+                <p className="small mt" style={{ color: answers[qi] === q.answerIndex ? 'var(--green)' : 'var(--accent)' }}>
+                  {answers[qi] === q.answerIndex ? '✓ Верно. ' : '✕ Неверно. '}{q.explanation}
+                </p>
               )}
             </div>
           ))}
 
           {!checked ? (
-            <button className="btn btn-primary" onClick={finish} disabled={Object.keys(answers).length < quiz.questions.length}>
-              Проверить ответы
-            </button>
+            <div className="row-between">
+              <button className="btn btn-primary" onClick={finish} disabled={Object.keys(answers).length < quiz.questions.length}>
+                Проверить ответы
+              </button>
+              <button className="btn btn-ghost btn-sm" onClick={regenerate} disabled={busy}>
+                {busy ? <span className="spinner light" /> : '↻ Другие вопросы'}
+              </button>
+            </div>
           ) : (
             <div className="row-between">
               <div>
@@ -115,7 +163,10 @@ export default function QuizView({ activePlan, saveQuizResult, quizDay, setQuizD
                   {correctCount === quiz.questions.length ? 'Идеально! 🎉' : correctCount >= quiz.questions.length / 2 ? 'Хорошо, повтори ошибки' : 'Перечитай тему и попробуй снова'}
                 </span>
               </div>
-              <button className="btn btn-ghost btn-sm" onClick={() => { setQuiz(null); setAnswers({}); setChecked(false) }}>Выбрать другую тему</button>
+              <div className="row">
+                <button className="btn btn-ghost btn-sm" onClick={regenerate} disabled={busy}>↻ Другие вопросы</button>
+                <button className="btn btn-ghost btn-sm" onClick={() => { setQuiz(null); setAnswers({}); setChecked(false) }}>Выбрать тему</button>
+              </div>
             </div>
           )}
         </div>
@@ -126,12 +177,13 @@ export default function QuizView({ activePlan, saveQuizResult, quizDay, setQuizD
           <h3 style={{ fontFamily: 'var(--font-display)', fontSize: 15, marginBottom: 12 }}>Готовые тесты из плана</h3>
           <div className="grid grid-3">
             {preset.map((q) => (
-              <button key={q.topicId} className="card hoverable" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => { setTopicId(q.topicId); startQuiz(q.topicId) }}>
+              <button key={q.topicId} className="card hoverable" style={{ textAlign: 'left', cursor: 'pointer' }}
+                onClick={() => { setTopicId(q.topicId); setNonce(0); startQuiz(q.topicId, 0) }}>
                 <div style={{ fontWeight: 800 }}>{q.topicTitle}</div>
                 <div className="muted small mt">{q.questions?.length || 0} вопросов</div>
               </button>
             ))}
-            {preset.length === 0 && <p className="muted small">В плане нет готовых тестов — выбери тему сверху, агент составит тест.</p>}
+            {preset.length === 0 && <p className="muted small">В плане нет готовых тестов — выбери тему сверху, агент составит вопросы.</p>}
           </div>
         </div>
       )}

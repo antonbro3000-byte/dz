@@ -11,7 +11,7 @@ import fs from 'fs'
 import { checkStatus, chatJson } from './lib/lmstudio.js'
 import { SYSTEM_PROMPT, buildPlanPrompt, buildExplainPrompt, buildQuizPrompt, buildOcrPrompt } from './lib/prompts.js'
 import { parseBuffer, validateFile, sanitizeText, MAX_FILE_SIZE } from './lib/parser.js'
-import { generateDemoPlan } from './lib/demo.js'
+import { generateDemoPlan, generateQuestions } from './lib/demo.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const PORT = process.env.PORT || 3001
@@ -114,23 +114,21 @@ app.post('/api/ai/explain', async (req, res) => {
 // --- Мини-тест по теме ---
 app.post('/api/ai/quiz', async (req, res) => {
   try {
-    const { topicTitle, description, count, model } = req.body || {}
+    const { topicTitle, description, keyPoints, pool, count, model } = req.body || {}
     if (!topicTitle) return res.status(400).json({ error: 'Нет темы' })
+    const n = Math.min(10, Math.max(1, parseInt(count) || 5))
     try {
       const { data } = await chatJson({
         system: 'Ты — составитель тестов. Отвечай только JSON на русском.',
-        user: buildQuizPrompt({ topicTitle, description, count: Math.min(10, count || 5) }),
+        user: buildQuizPrompt({ topicTitle, description, keyPoints, count: n }),
         model,
       })
       res.json({ quiz: data, source: 'lmstudio' })
     } catch (e) {
+      // Резерв: офлайн-генератор вопросов по ключевым пунктам темы
+      const questions = generateQuestions({ topicTitle, description, keyPoints, pool, count: n })
       res.json({
-        quiz: {
-          topicTitle,
-          questions: [
-            { q: `Что главное в теме «${topicTitle}»?`, options: ['Смотри ключевые пункты', 'Ничего', 'Не знаю', 'Всё'], answerIndex: 0, explanation: 'Перечитай тему.' },
-          ],
-        },
+        quiz: { topicTitle, questions },
         source: 'demo',
         warning: e.message,
       })
