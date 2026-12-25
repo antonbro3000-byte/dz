@@ -89,7 +89,7 @@ def is_protected_root(path: Path) -> bool:
 
 def requires_confirmation(risk: RiskLevel, mode: SafetyMode) -> bool:
     """Determine whether an action requires explicit user approval."""
-    if mode == "dry-run":
+    if mode in ("dry-run", "full-auto"):
         return False
     if mode == "confirm":
         return risk in (RiskLevel.MEDIUM, RiskLevel.HIGH)

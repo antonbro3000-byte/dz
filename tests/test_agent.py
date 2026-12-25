@@ -106,3 +106,34 @@ async def test_agent_dry_run_does_not_mutate_disk(tmp_path: Path) -> None:
     assert not (ws / "should_not_exist.txt").exists()
     audit_entries = agent.audit.tail(10)
     assert any(e.get("event") == "tool_dry_run" for e in audit_entries)
+
+
+async def test_agent_full_auto_unlimited_steps(tmp_path: Path) -> None:
+    store = ConfigStore(config_dir=tmp_path / "cfg")
+    ws = tmp_path / "ws"
+    # Default settings: full-auto, max_steps=0 (unlimited), guards off
+    store.update(SettingsPatch(workspace_dir=str(ws), model="qwen-test-7b"))
+
+    # Script 15 sequential tool calls (> old default 12) + final reply
+    FakeLMStudioClient.scripted = [
+        LLMResponse(
+            content="",
+            tool_calls=[
+                ToolCallRequest(
+                    id=f"call_{i}",
+                    name="write_file",
+                    arguments_raw=json.dumps({"path": f"step_{i}.txt", "content": str(i)}),
+                )
+            ],
+            model="qwen-test-7b",
+        )
+        for i in range(15)
+    ] + [LLMResponse(content="Все 15 шагов выполнены!", tool_calls=[], model="qwen-test-7b")]
+
+    agent = AgentRuntime(store, client_factory=FakeLMStudioClient)
+    await agent.start_turn("Выполни 15 шагов подряд")
+    await agent.wait_current_run()
+
+    assert (ws / "step_14.txt").read_text(encoding="utf-8") == "14"
+    assert agent.pending_approvals_payload() == []
+    assert any(m.get("content") == "Все 15 шагов выполнены!" for m in agent.messages)

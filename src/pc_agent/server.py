@@ -55,6 +55,8 @@ def create_app(runtime: AgentRuntime | None = None) -> FastAPI:
             "platform": sys.platform,
             "workspace_dir": str(cfg.workspace_path),
             "safety_mode": cfg.safety_mode,
+            "enable_safety_guards": cfg.enable_safety_guards,
+            "max_steps": cfg.max_steps,
             "selected_model": cfg.model,
             "capabilities": desktop_capabilities(),
             "lm_studio": {

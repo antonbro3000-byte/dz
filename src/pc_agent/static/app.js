@@ -5,6 +5,7 @@
     "dry-run": "Только планирование: команды и изменения на ПК не выполняются.",
     confirm: "Запрашивает разрешение для действий MEDIUM и HIGH.",
     "auto-safe": "Автовыполнение LOW и MEDIUM; HIGH всегда требует подтверждения.",
+    "full-auto": "Полная свобода без подтверждений: выполняет все действия сам (для ВМ).",
   };
 
   const VIEW_TITLES = {
@@ -378,8 +379,9 @@
     $("cfgApiKey").value = cfg.api_key || "";
     $("cfgModel").value = cfg.model || "";
     $("cfgWorkspace").value = cfg.workspace_dir || "";
-    $("cfgMaxSteps").value = cfg.max_steps ?? 12;
+    $("cfgMaxSteps").value = cfg.max_steps ?? 0;
     $("cfgTemp").value = cfg.temperature ?? 0.2;
+    $("cfgGuards").checked = Boolean(cfg.enable_safety_guards);
     $("cfgRestrict").checked = Boolean(cfg.restrict_writes_to_workspace);
     $("cfgPrompt").value = cfg.system_prompt || "";
   }
@@ -576,6 +578,7 @@
           workspace_dir: $("cfgWorkspace").value.trim(),
           max_steps: Number($("cfgMaxSteps").value),
           temperature: Number($("cfgTemp").value),
+          enable_safety_guards: $("cfgGuards").checked,
           restrict_writes_to_workspace: $("cfgRestrict").checked,
           system_prompt: $("cfgPrompt").value,
         }),

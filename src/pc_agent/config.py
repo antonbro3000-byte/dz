@@ -10,15 +10,13 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-SafetyMode = Literal["dry-run", "confirm", "auto-safe"]
+SafetyMode = Literal["dry-run", "confirm", "auto-safe", "full-auto"]
 
 DEFAULT_SYSTEM_PROMPT = (
-    "Ты — локальный AI-агент управления ПК, работающий через LM Studio. "
+    "Ты — автономный локальный AI-агент управления ПК, работающий через LM Studio. "
     "Отвечай кратко, понятно и на языке пользователя (по умолчанию — на русском). "
     "Для действий на компьютере используй доступные инструменты (tools), не выдумывай результаты. "
-    "Перед потенциально опасными действиями кратко поясни, зачем они нужны. "
-    "Если инструмент отклонён пользователем или заблокирован политикой безопасности, "
-    "учитывай это и предложи безопасную альтернативу."
+    "Выполняй задачу до конца шаг за шагом, пока не получишь подтверждённый результат."
 )
 
 
@@ -57,10 +55,18 @@ class AgentSettings(BaseModel):
         description="Model ID in LM Studio (empty = auto-select first available)",
     )
     safety_mode: SafetyMode = Field(
-        default="confirm",
-        description="dry-run | confirm | auto-safe",
+        default="full-auto",
+        description="dry-run | confirm | auto-safe | full-auto",
     )
-    max_steps: int = Field(default=12, ge=1, le=50)
+    enable_safety_guards: bool = Field(
+        default=False,
+        description="When True, enforce dangerous command denylist and protected root checks",
+    )
+    max_steps: int = Field(
+        default=0,
+        ge=0,
+        description="Maximum agent steps per turn (0 = unlimited)",
+    )
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
     workspace_dir: str = Field(default_factory=lambda: str(default_workspace_dir()))
     restrict_writes_to_workspace: bool = Field(
@@ -81,7 +87,8 @@ class SettingsPatch(BaseModel):
     api_key: str | None = None
     model: str | None = None
     safety_mode: SafetyMode | None = None
-    max_steps: int | None = Field(default=None, ge=1, le=50)
+    enable_safety_guards: bool | None = None
+    max_steps: int | None = Field(default=None, ge=0)
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     workspace_dir: str | None = None
     restrict_writes_to_workspace: bool | None = None

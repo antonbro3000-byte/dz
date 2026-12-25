@@ -46,6 +46,10 @@ def test_requires_confirmation_matrix() -> None:
     assert requires_confirmation(RiskLevel.MEDIUM, "auto-safe") is False
     assert requires_confirmation(RiskLevel.HIGH, "auto-safe") is True
 
+    assert requires_confirmation(RiskLevel.LOW, "full-auto") is False
+    assert requires_confirmation(RiskLevel.MEDIUM, "full-auto") is False
+    assert requires_confirmation(RiskLevel.HIGH, "full-auto") is False
+
 
 def test_audit_logger_roundtrip(tmp_path: Path) -> None:
     logger = AuditLogger(tmp_path / "audit.jsonl")

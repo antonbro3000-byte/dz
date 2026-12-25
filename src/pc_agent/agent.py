@@ -176,10 +176,15 @@ class AgentRuntime:
                 {"run_id": run_id, "model": model, "safety_mode": cfg.safety_mode},
             )
 
-            for step in range(1, cfg.max_steps + 1):
-                if self._stop_requested:
+            step = 0
+            while not self._stop_requested:
+                if cfg.max_steps > 0 and step >= cfg.max_steps:
+                    notice = f"Достигнут лимит шагов ({cfg.max_steps}). Остановка."
+                    self.messages.append({"role": "assistant", "content": notice})
+                    self.events.publish("assistant_message", {"run_id": run_id, "text": notice})
                     break
 
+                step += 1
                 self.events.publish("assistant_thinking", {"run_id": run_id, "step": step})
                 convo: list[dict[str, Any]] = [
                     {"role": "system", "content": cfg.system_prompt},
@@ -241,10 +246,6 @@ class AgentRuntime:
                             "content": result_text,
                         }
                     )
-            else:
-                notice = f"Достигнут лимит шагов ({cfg.max_steps}). Остановка для безопасности."
-                self.messages.append({"role": "assistant", "content": notice})
-                self.events.publish("assistant_message", {"run_id": run_id, "text": notice})
 
         except Exception as exc:
             self.audit.record("run_error", summary=str(exc), ok=False)
@@ -291,8 +292,8 @@ class AgentRuntime:
             },
         )
 
-        # Hard security guard runs unconditionally across all modes.
-        guard_error = spec.check_guard(args, ctx)
+        # Security guard runs when enabled (off by default for VM / full-auto setups).
+        guard_error = spec.check_guard(args, ctx) if cfg.enable_safety_guards else None
         if guard_error is not None:
             self.audit.record(
                 "tool_blocked",

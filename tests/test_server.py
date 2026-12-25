@@ -31,7 +31,9 @@ def test_server_endpoints_and_ui(tmp_path: Path) -> None:
     assert status.status_code == 200
     body = status.json()
     assert body["lm_studio"]["connected"] is False
-    assert body["safety_mode"] == "confirm"
+    assert body["safety_mode"] == "full-auto"
+    assert body["enable_safety_guards"] is False
+    assert body["max_steps"] == 0
 
     tools = client.get("/api/tools")
     assert tools.status_code == 200

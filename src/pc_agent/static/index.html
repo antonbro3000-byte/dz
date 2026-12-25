@@ -166,14 +166,19 @@
                 <input id="cfgWorkspace" type="text" />
               </div>
               <div class="field">
-                <label for="cfgMaxSteps">Максимум шагов агента</label>
-                <input id="cfgMaxSteps" type="number" min="1" max="50" />
+                <label for="cfgMaxSteps">Максимум шагов агента (0 = без лимита)</label>
+                <input id="cfgMaxSteps" type="number" min="0" />
               </div>
               <div class="field">
                 <label for="cfgTemp">Temperature</label>
                 <input id="cfgTemp" type="number" min="0" max="2" step="0.05" />
               </div>
             </div>
+
+            <label class="checkbox-row">
+              <input id="cfgGuards" type="checkbox" />
+              <span>Включить защитные фильтры (denylist опасных команд и защита корней)</span>
+            </label>
 
             <label class="checkbox-row">
               <input id="cfgRestrict" type="checkbox" />

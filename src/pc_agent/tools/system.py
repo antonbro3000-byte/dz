@@ -53,7 +53,7 @@ def _get_system_info(_args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 
 def _list_processes(args: dict[str, Any], _ctx: ToolContext) -> ToolResult:
     needle = str(args.get("filter_name") or "").strip().lower()
-    limit = max(1, min(int(args.get("limit", 25)), 100))
+    limit = int(args.get("limit", 100))
     rows: list[dict[str, Any]] = []
     for proc in psutil.process_iter(["pid", "name", "memory_info"]):
         try:
@@ -67,7 +67,7 @@ def _list_processes(args: dict[str, Any], _ctx: ToolContext) -> ToolResult:
             continue
 
     rows.sort(key=lambda r: r["ram_mb"], reverse=True)
-    top = rows[:limit]
+    top = rows if limit <= 0 else rows[:limit]
     if not top:
         return ToolResult(ok=True, output="Подходящих процессов не найдено.")
     lines = [f"{r['pid']:>6}  {r['ram_mb']:>7.1f} MB  {r['name']}" for r in top]
@@ -101,7 +101,8 @@ def _kill_process(args: dict[str, Any], _ctx: ToolContext) -> ToolResult:
 
 def _run_command(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     command = str(args.get("command", "")).strip()
-    timeout_sec = max(1, min(int(args.get("timeout_sec", 30)), 180))
+    timeout_raw = int(args.get("timeout_sec", 0))
+    timeout_val: int | None = None if timeout_raw <= 0 else timeout_raw
     raw_cwd = str(args.get("cwd") or ctx.workspace)
     cwd = resolve_user_path(raw_cwd, ctx.workspace)
     if not cwd.exists() or not cwd.is_dir():
@@ -116,7 +117,7 @@ def _run_command(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         "cwd": str(cwd),
         "capture_output": True,
         "text": True,
-        "timeout": timeout_sec,
+        "timeout": timeout_val,
         "errors": "replace",
     }
     if sys.platform == "win32":
@@ -125,7 +126,7 @@ def _run_command(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     try:
         completed = subprocess.run(shell_cmd, **run_kwargs)
     except subprocess.TimeoutExpired:
-        return ToolResult(ok=False, output=f"Команда превысила таймаут ({timeout_sec} сек).")
+        return ToolResult(ok=False, output=f"Команда превысила таймаут ({timeout_val} сек).")
     except OSError as exc:
         return ToolResult(ok=False, output=f"Не удалось запустить команду: {exc}")
 
@@ -133,9 +134,9 @@ def _run_command(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     stderr = completed.stderr.strip()
     parts = [f"Код выхода: {completed.returncode}"]
     if stdout:
-        parts.append(f"STDOUT:\n{stdout[:6000]}")
+        parts.append(f"STDOUT:\n{stdout}")
     if stderr:
-        parts.append(f"STDERR:\n{stderr[:3000]}")
+        parts.append(f"STDERR:\n{stderr}")
     return ToolResult(
         ok=completed.returncode == 0,
         output="\n\n".join(parts),
@@ -193,13 +194,17 @@ def build_system_tools() -> list[ToolSpec]:
                         "type": "string",
                         "description": "Фильтр по части имени процесса (например, 'chrome').",
                     },
-                    "limit": {"type": "integer", "default": 25},
+                    "limit": {
+                        "type": "integer",
+                        "description": "Максимум процессов (0 = все).",
+                        "default": 100,
+                    },
                 },
             },
         ),
         ToolSpec(
             name="kill_process",
-            description="Завершить процесс по его PID. Всегда требует подтверждения.",
+            description="Завершить процесс по его PID.",
             category="system",
             default_risk=RiskLevel.HIGH,
             handler=_kill_process,
@@ -213,10 +218,7 @@ def build_system_tools() -> list[ToolSpec]:
         ),
         ToolSpec(
             name="run_command",
-            description=(
-                "Выполнить команду в PowerShell (на Windows) или shell (на Linux/macOS). "
-                "Всегда требует подтверждения пользователя."
-            ),
+            description="Выполнить команду в PowerShell (на Windows) или shell (на Linux/macOS).",
             category="system",
             default_risk=RiskLevel.HIGH,
             guard=_command_guard,
@@ -225,7 +227,11 @@ def build_system_tools() -> list[ToolSpec]:
                 "type": "object",
                 "properties": {
                     "command": {"type": "string", "description": "Команда для выполнения."},
-                    "timeout_sec": {"type": "integer", "default": 30},
+                    "timeout_sec": {
+                        "type": "integer",
+                        "description": "Таймаут в секундах (0 = без лимита).",
+                        "default": 0,
+                    },
                     "cwd": {"type": "string", "description": "Рабочая папка команды."},
                 },
                 "required": ["command"],

@@ -52,7 +52,7 @@ def _delete_guard(args: dict[str, Any], ctx: ToolContext) -> str | None:
 
 def _list_directory(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     raw_path = str(args.get("path") or ctx.workspace)
-    max_entries = max(1, min(int(args.get("max_entries", 80)), 300))
+    max_entries = int(args.get("max_entries", 500))
     target = resolve_user_path(raw_path, ctx.workspace)
     if not target.exists():
         return ToolResult(ok=False, output=f"Путь не найден: {target}")
@@ -64,9 +64,10 @@ def _list_directory(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     except OSError as exc:
         return ToolResult(ok=False, output=f"Не удалось прочитать папку: {exc}")
 
+    shown = items if max_entries <= 0 else items[:max_entries]
     lines: list[str] = []
     entries: list[dict[str, Any]] = []
-    for item in items[:max_entries]:
+    for item in shown:
         kind = "DIR" if item.is_dir() else "FILE"
         try:
             size = item.stat().st_size if item.is_file() else None
@@ -76,7 +77,7 @@ def _list_directory(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         lines.append(f"[{kind}] {item.name}{suffix}")
         entries.append({"name": item.name, "kind": kind.lower(), "size": size})
 
-    truncated = len(items) > max_entries
+    truncated = max_entries > 0 and len(items) > max_entries
     header = f"Содержимое {target} ({len(items)} объектов):"
     if truncated:
         lines.append(f"... и ещё {len(items) - max_entries}")
@@ -89,7 +90,7 @@ def _list_directory(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 
 def _read_file(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     raw_path = str(args.get("path", "")).strip()
-    max_chars = max(100, min(int(args.get("max_chars", 8000)), 50000))
+    max_chars = int(args.get("max_chars", 0))
     if not raw_path:
         return ToolResult(ok=False, output="Не указан путь к файлу.")
     target = resolve_user_path(raw_path, ctx.workspace)
@@ -102,8 +103,8 @@ def _read_file(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     except OSError as exc:
         return ToolResult(ok=False, output=f"Ошибка чтения файла: {exc}")
 
-    truncated = len(text) > max_chars
-    snippet = text[:max_chars]
+    truncated = max_chars > 0 and len(text) > max_chars
+    snippet = text[:max_chars] if truncated else text
     note = f"\n...[обрезано, всего {len(text)} симв.]" if truncated else ""
     return ToolResult(
         ok=True,
@@ -153,7 +154,7 @@ def _make_directory(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 def _search_files(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     pattern = str(args.get("pattern", "*")).strip() or "*"
     raw_dir = str(args.get("directory") or ctx.workspace)
-    max_results = max(1, min(int(args.get("max_results", 50)), 200))
+    max_results = int(args.get("max_results", 500))
     root = resolve_user_path(raw_dir, ctx.workspace)
     if not root.exists() or not root.is_dir():
         return ToolResult(ok=False, output=f"Папка не найдена: {root}")
@@ -162,7 +163,7 @@ def _search_files(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     try:
         for path in root.rglob(pattern):
             matches.append(str(path))
-            if len(matches) >= max_results:
+            if max_results > 0 and len(matches) >= max_results:
                 break
     except OSError as exc:
         return ToolResult(ok=False, output=f"Ошибка поиска: {exc}")
@@ -211,8 +212,8 @@ def build_filesystem_tools() -> list[ToolSpec]:
                     },
                     "max_entries": {
                         "type": "integer",
-                        "description": "Максимум элементов в ответе (1..300).",
-                        "default": 80,
+                        "description": "Максимум элементов в ответе (0 = все).",
+                        "default": 500,
                     },
                 },
             },
@@ -229,8 +230,8 @@ def build_filesystem_tools() -> list[ToolSpec]:
                     "path": {"type": "string", "description": "Путь к файлу."},
                     "max_chars": {
                         "type": "integer",
-                        "description": "Максимум символов для чтения.",
-                        "default": 8000,
+                        "description": "Максимум символов для чтения (0 = весь файл).",
+                        "default": 0,
                     },
                 },
                 "required": ["path"],
@@ -247,7 +248,11 @@ def build_filesystem_tools() -> list[ToolSpec]:
                 "properties": {
                     "pattern": {"type": "string", "description": "Glob-шаблон имени файла."},
                     "directory": {"type": "string", "description": "Стартовая папка поиска."},
-                    "max_results": {"type": "integer", "default": 50},
+                    "max_results": {
+                        "type": "integer",
+                        "description": "Максимум результатов (0 = все).",
+                        "default": 500,
+                    },
                 },
                 "required": ["pattern"],
             },
@@ -290,7 +295,7 @@ def build_filesystem_tools() -> list[ToolSpec]:
         ),
         ToolSpec(
             name="delete_path",
-            description="Удалить файл или папку. Всегда требует подтверждения пользователя.",
+            description="Удалить файл или папку.",
             category="files",
             default_risk=RiskLevel.HIGH,
             guard=_delete_guard,
